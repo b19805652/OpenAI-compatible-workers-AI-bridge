@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { 
   BookOpen, 
   Terminal, 
@@ -18,7 +18,12 @@ import {
   Award,
   ShieldCheck,
   ChevronRight,
-  Sparkles
+  Sparkles,
+  Key,
+  Database,
+  Activity,
+  AlertCircle,
+  RefreshCw
 } from "lucide-react";
 
 import { RepositoryAnalysis } from "./components/RepositoryAnalysis";
@@ -30,6 +35,10 @@ import { BoilerplateGenerator } from "./components/BoilerplateGenerator";
 import { DeployInstructions } from "./components/DeployInstructions";
 import { RateLimitRules } from "./components/RateLimitRules";
 import { PlaygroundConsole } from "./components/PlaygroundConsole";
+import { ConsoleSettings } from "./components/ConsoleSettings";
+
+import { isFirebaseConfigured, auth, db } from "./lib/firebase";
+import { doc, getDoc, setDoc, collection, query, where, orderBy, limit, getDocs, deleteDoc, writeBatch } from "firebase/firestore";
 
 type TabId = "playground" | "code" | "architecture" | "estimator" | "handbook";
 
@@ -40,6 +49,188 @@ export default function App() {
   const [activeHandbookChapter, setActiveHandbookChapter] = useState<string>("summary");
 
   const [copiedChapter, setCopiedChapter] = useState(false);
+
+  // Auth and user settings state managers
+  const [user, setUser] = useState<any | null>(null);
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [userSetting, setUserSetting] = useState<any>({
+    apiKey: "",
+    cloudflareAccountId: "",
+    cloudflareApiToken: ""
+  });
+  const [logs, setLogs] = useState<any[]>([]);
+
+  // Monitor Firebase Authentication and session fallback
+  useEffect(() => {
+    if (isFirebaseConfigured && auth) {
+      const unsubscribe = auth.onAuthStateChanged((firebaseUser: any) => {
+        if (firebaseUser) {
+          setUser(firebaseUser);
+          fetchUserSettings(firebaseUser.uid);
+          fetchLogs(firebaseUser.uid);
+        } else {
+          setUser(null);
+          // Check for local sandbox fallback session configuration
+          const cachedSandboxUser = localStorage.getItem("sandbox_dev_user");
+          if (cachedSandboxUser) {
+            try {
+              const u = JSON.parse(cachedSandboxUser);
+              setUser(u);
+              fetchUserSettings(u.uid);
+              fetchLogs(u.uid);
+            } catch {}
+          }
+        }
+        setLoadingAuth(false);
+      });
+      return unsubscribe;
+    } else {
+      const cachedSandboxUser = localStorage.getItem("sandbox_dev_user");
+      if (cachedSandboxUser) {
+        try {
+          const u = JSON.parse(cachedSandboxUser);
+          setUser(u);
+          fetchUserSettings(u.uid);
+          fetchLogs(u.uid);
+        } catch {}
+      }
+      setLoadingAuth(false);
+    }
+  }, []);
+
+  const fetchUserSettings = async (uid: string) => {
+    if (isFirebaseConfigured && db) {
+      try {
+        const docRef = doc(db, "users", uid);
+        const docSnap = await getDoc(docRef);
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          setUserSetting(data);
+          setApiKey(data.apiKey || "");
+        } else {
+          const defaultSetting = {
+            userId: uid,
+            apiKey: "sk-gw-" + Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15),
+            cloudflareAccountId: "",
+            cloudflareApiToken: "",
+            createdAt: new Date().toISOString()
+          };
+          await setDoc(docRef, defaultSetting);
+          setUserSetting(defaultSetting);
+          setApiKey(defaultSetting.apiKey);
+        }
+      } catch (err) {
+        console.error("Firestore user configurations load error:", err);
+      }
+    } else {
+      // Sandbox configurations local mirror values
+      const cached = localStorage.getItem("sandbox_user_settings");
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached);
+          setUserSetting(parsed);
+          setApiKey(parsed.apiKey || "");
+          return;
+        } catch {}
+      }
+
+      const freshSandbox = {
+        userId: uid,
+        apiKey: "sk-default-mock-key-for-gateways",
+        cloudflareAccountId: "",
+        cloudflareApiToken: "",
+        createdAt: new Date().toISOString()
+      };
+      setUserSetting(freshSandbox);
+      setApiKey(freshSandbox.apiKey);
+      localStorage.setItem("sandbox_user_settings", JSON.stringify(freshSandbox));
+    }
+  };
+
+  const fetchLogs = async (uid: string) => {
+    if (isFirebaseConfigured && db) {
+      try {
+        const logsRef = collection(db, "logs");
+        const q = query(
+          logsRef, 
+          where("userId", "==", uid), 
+          orderBy("timestamp", "desc"), 
+          limit(35)
+        );
+        const snap = await getDocs(q);
+        const matches = snap.docs.map(doc => ({
+          id: doc.id,
+          ...doc.data()
+        }));
+        setLogs(matches);
+      } catch (err) {
+        console.error("Firestore transaction logs load error:", err);
+      }
+    } else {
+      // Fetch telemetry details from backend memory log table
+      try {
+        const targetKey = userSetting.apiKey || "sk-default-mock-key-for-gateways";
+        const res = await fetch(`/api/admin/logs?apiKey=${targetKey}`);
+        if (res.ok) {
+          const payload = await res.json();
+          setLogs(payload.logs || []);
+        }
+      } catch (err) {
+        console.warn("Failed to contact memory node debug log telemetry:", err);
+      }
+    }
+  };
+
+  const handleUpdateSetting = async (updated: any) => {
+    if (isFirebaseConfigured && db && user) {
+      try {
+        const docRef = doc(db, "users", user.uid);
+        await setDoc(docRef, {
+          ...updated,
+          userId: user.uid,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+        setUserSetting(updated);
+        setApiKey(updated.apiKey);
+      } catch (err) {
+        console.error("Failed to commit settings update to Firestore:", err);
+      }
+    } else {
+      setUserSetting(updated);
+      setApiKey(updated.apiKey);
+      localStorage.setItem("sandbox_user_settings", JSON.stringify(updated));
+    }
+  };
+
+  const handleRefreshTelemetry = () => {
+    if (user) {
+      fetchLogs(user.uid);
+    }
+  };
+
+  const handleClearTelemetryStore = async () => {
+    if (!user) return;
+
+    if (isFirebaseConfigured && db) {
+      try {
+        // Query current documents
+        const logsRef = collection(db, "logs");
+        const q = query(logsRef, where("userId", "==", user.uid));
+        const snap = await getDocs(q);
+        
+        const batch = writeBatch(db);
+        snap.docs.forEach((doc) => {
+          batch.delete(doc.ref);
+        });
+        await batch.commit();
+        setLogs([]);
+      } catch (err) {
+        console.error("Firestore log purge execution failed:", err);
+      }
+    } else {
+      setLogs([]);
+    }
+  };
 
   const handleStateChange = (url: string, key: string) => {
     setEndpointUrl(url);
@@ -159,9 +350,9 @@ Follow this 8-point inspection checklist to ensure your deployed image gateway i
       {/* Upper Brand Info Notification */}
       <div className="bg-[#121214] text-zinc-400 py-2.5 px-4 text-center text-xs font-mono font-medium flex items-center justify-center gap-1.5 border-b border-zinc-800/80">
         <Sparkles className="h-4 w-4 text-orange-500 animate-pulse" />
-        <span className="text-zinc-100">Cloudflare Free Tier Compliant Gateways</span>
-        <span className="text-zinc-600">|</span>
-        <span className="text-orange-400 font-semibold">Exposes Direct Workers AI Bindings</span>
+        <span className="text-zinc-100 font-bold">Cloudflare Free Tier Compliant Gateways</span>
+        <span className="text-zinc-650">|</span>
+        <span className="text-orange-400 font-semibold">Exposes Secured Authorization Middleware</span>
       </div>
 
       {/* Main Structural Layout Content container */}
@@ -189,11 +380,11 @@ Follow this 8-point inspection checklist to ensure your deployed image gateway i
 
           <div className="flex flex-col items-start md:items-end gap-1.5 pt-2 md:pt-0 relative z-10">
             <span className="text-[10px] font-bold font-mono tracking-wider uppercase text-orange-400 bg-orange-950/40 border border-orange-900/30 px-2.5 py-0.5 rounded">
-              FREE PLAN TARGETED
+              SECURE AUTHENTICATED
             </span>
             <div className="flex items-center gap-1.5 mt-1">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-xs font-semibold text-zinc-300 leading-none">100,000 Daily Requests Safe Zones</span>
+              <span className="h-2 w-2 rounded-full bg-orange-500 animate-pulse" />
+              <span className="text-xs font-semibold text-zinc-350 leading-none">Console Control Central</span>
             </div>
           </div>
         </header>
@@ -210,7 +401,7 @@ Follow this 8-point inspection checklist to ensure your deployed image gateway i
                   : "text-zinc-500 hover:text-zinc-200 hover:bg-zinc-900/35"
               }`}
             >
-              {tab === "playground" && "🎯 Live Playground"}
+              {tab === "playground" && "🎯 Console & Playground"}
               {tab === "code" && "📁 Workers Code Hub"}
               {tab === "architecture" && "⚡ Design & Security"}
               {tab === "estimator" && "📊 Traffic Estimator"}
@@ -222,12 +413,45 @@ Follow this 8-point inspection checklist to ensure your deployed image gateway i
         {/* Selected Tab content boxes */}
         <main className="bg-transparent">
           
-          {/* TAB 1: PLAYGROUND */}
+          {/* TAB 1: CONSOLE & PLAYGROUND FOR PRIVATE USERS */}
           {activeTab === "playground" && (
-            <div className="space-y-8">
-              <PlaygroundConsole onStateChange={handleStateChange} />
-              <BoilerplateGenerator endpointUrl={endpointUrl} apiKey={apiKey} />
-              <DeployInstructions />
+            <div className="space-y-8 animate-fadeIn">
+              
+              {/* Mandatory Auth Gate & Key Console Management Board */}
+              {loadingAuth ? (
+                <div className="bg-[#121214] border border-[#1E1E24] rounded-2xl p-12 text-center text-xs font-mono text-zinc-500 space-y-2.5">
+                  <RefreshCw className="h-5 w-5 animate-spin mx-auto text-orange-500" />
+                  <p>Resolving developer authentication states...</p>
+                </div>
+              ) : (
+                <ConsoleSettings 
+                  user={user} 
+                  onUserChange={(newUser) => {
+                    setUser(newUser);
+                    if (newUser) {
+                      fetchUserSettings(newUser.uid);
+                      fetchLogs(newUser.uid);
+                    } else {
+                      setUserSetting({ apiKey: "", cloudflareAccountId: "", cloudflareApiToken: "" });
+                      setLogs([]);
+                    }
+                  }} 
+                  userSetting={userSetting}
+                  onSettingChange={handleUpdateSetting}
+                  logs={logs}
+                  onRefreshLogs={handleRefreshTelemetry}
+                  onClearLogs={handleClearTelemetryStore}
+                />
+              )}
+
+              {/* Show instructions & playground console strictly only when signed in */}
+              {user && (
+                <div className="space-y-8 animate-fadeIn">
+                  <PlaygroundConsole onStateChange={handleStateChange} />
+                  <BoilerplateGenerator endpointUrl={endpointUrl || "http://localhost:3000/api/v1/images/generations"} apiKey={userSetting.apiKey || apiKey} />
+                  <DeployInstructions />
+                </div>
+              )}
             </div>
           )}
 

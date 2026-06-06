@@ -1,0 +1,90 @@
+rules_version = '2';
+service cloudfirestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reuseable global helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Helper to validate incoming data map
+    function incoming() {
+      return request.resource.data;
+    }
+
+    // Helper to validate existing database resource
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Entity: UserSetting (users/{userId}) ---
+    function isValidUserSetting(data) {
+      return data.keys().hasAll(['userId', 'apiKey'])
+        && data.keys().size() <= 6
+        && data.userId is string
+        && data.userId.size() <= 128
+        && data.apiKey is string
+        && data.apiKey.size() >= 8
+        && data.apiKey.size() <= 256
+        && (!data.keys().hasAny(['cloudflareAccountId']) || (data.cloudflareAccountId is string && data.cloudflareAccountId.size() <= 128))
+        && (!data.keys().hasAny(['cloudflareApiToken']) || (data.cloudflareApiToken is string && data.cloudflareApiToken.size() <= 256))
+        && data.userId == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      
+      allow create: if isSignedIn() 
+        && request.auth.uid == userId 
+        && isValidId(userId)
+        && isValidUserSetting(incoming());
+        
+      allow update: if isSignedIn() 
+        && request.auth.uid == userId 
+        && isValidUserSetting(incoming())
+        && incoming().userId == existing().userId; // Keep identity immortal
+        
+      allow delete: if false; // Users shouldn't easily delete their configurations
+    }
+
+    // --- Entity: RequestLog (logs/{logId}) ---
+    function isValidRequestLog(data) {
+      return data.keys().hasAll(['userId', 'timestamp', 'prompt', 'model', 'status'])
+        && data.keys().size() <= 12
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && data.prompt is string
+        && data.prompt.size() <= 2048
+        && data.model is string
+        && data.model.size() <= 128
+        && data.status is int
+        && (!data.keys().hasAny(['apiKey']) || (data.apiKey is string && data.apiKey.size() <= 256))
+        && (!data.keys().hasAny(['size']) || (data.size is string && data.size.size() <= 32))
+        && (!data.keys().hasAny(['durationMs']) || (data.durationMs is int))
+        && (!data.keys().hasAny(['source']) || (data.source is string && data.source.size() <= 64))
+        && (!data.keys().hasAny(['errorMessage']) || (data.errorMessage is string && data.errorMessage.size() <= 4096));
+    }
+
+    match /logs/{logId} {
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      
+      allow create: if isSignedIn() 
+        && isValidId(logId)
+        && isValidRequestLog(incoming());
+        
+      allow update: if false; // Logs are immutable audit trails
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid; // Allow users to clean their log history
+    }
+  }
+}

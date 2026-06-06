@@ -1,0 +1,48 @@
+{
+  "entities": {
+    "UserSetting": {
+      "title": "UserSetting",
+      "description": "User specific configurations including custom API Key and Cloudflare credentials",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "apiKey": { "type": "string" },
+        "cloudflareAccountId": { "type": "string" },
+        "cloudflareApiToken": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "apiKey"]
+    },
+    "RequestLog": {
+      "title": "RequestLog",
+      "description": "Log of API gateway request executions for debugging",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "apiKey": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "prompt": { "type": "string" },
+        "model": { "type": "string" },
+        "size": { "type": "string" },
+        "status": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "source": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "imagePreview": { "type": "string" }
+      },
+      "required": ["userId", "timestamp", "prompt", "model", "status"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": "UserSetting",
+      "description": "Private user settings and Cloudflare API configurations"
+    },
+    "logs/{logId}": {
+      "schema": "RequestLog",
+      "description": "Transaction logs for tracking gateway API requests and responses"
+    }
+  }
+}

@@ -159,11 +159,25 @@ export default {
 
     let selectedModel = "@cf/black-forest-labs/flux-1-schnell"; // Default
     if (requestedModel) {
-      const normalized = requestedModel.toLowerCase();
+      let normalized = requestedModel.toLowerCase().trim();
+      
+      // Auto-correct spelling/formatting mistakes for blackforestlabs (re-map to hyphenated Cloudflare system name)
+      normalized = normalized.replace("blackforestlabs", "black-forest-labs");
+      normalized = normalized.replace("black_forest_labs", "black-forest-labs");
+      
       if (modelMap[normalized]) {
         selectedModel = modelMap[normalized];
-      } else if (requestedModel.startsWith("@cf/")) {
-        selectedModel = requestedModel; // Accept direct raw pathways
+      } else if (normalized.startsWith("@cf/")) {
+        // Apply self-correction to raw @cf pathways too
+        const fixedPath = normalized.replace("blackforestlabs", "black-forest-labs").replace("black_forest_labs", "black-forest-labs");
+        selectedModel = fixedPath; 
+      } else {
+        // Fallback robust fuzzy matching
+        if (normalized.includes("flux")) {
+          selectedModel = "@cf/black-forest-labs/flux-1-schnell";
+        } else if (normalized.includes("lightning")) {
+          selectedModel = "@cf/bytedance/stable-diffusion-xl-lightning";
+        }
       }
     }
 
