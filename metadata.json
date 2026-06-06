@@ -1,0 +1,6 @@
+{
+  "name": "Cloudflare Workers AI Image Gateway",
+  "description": "An interactive, senior-architectured developer console and blueprint playground for exposing Workers AI as a production-ready, OpenAI-compatible Image Generation API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
